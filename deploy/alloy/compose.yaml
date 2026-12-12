@@ -1,0 +1,39 @@
+# Ships a CoreDNS container's logs to Loki so coredns-manager can show them (logs.type: loki), for Docker hosts
+# the app does not run on. `docker logs` keeps working on the host.
+#
+#   HOST=dns1 LOKI_PUSH=http://loki.example.lab:3100/loki/api/v1/push docker compose up -d
+#
+# coredns-manager then reads: {job="hosts/docker", host="dns1", container="coredns"}
+services:
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy-coredns
+    restart: unless-stopped
+    command: ["run", "--server.http.listen-addr=127.0.0.1:12345", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    network_mode: host
+    environment:
+      HOST: ${HOST:?set HOST to this server's name}
+      LOKI_PUSH: ${LOKI_PUSH:?set LOKI_PUSH to a Loki push URL}
+      CONTAINER: ${CONTAINER:-coredns}
+      DOCKER_HOST: tcp://127.0.0.1:2375
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - alloy-data:/var/lib/alloy
+    mem_limit: 192m        # fits small boards (Raspberry Pi)
+    depends_on: [docker-proxy]
+
+  # read-only Docker API (container list/inspect/logs only)
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: alloy-coredns-docker-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:2375:2375"
+    mem_limit: 32m
+
+volumes:
+  alloy-data:

@@ -1,0 +1,66 @@
+####
+# Sample config (do not edit on the nodes)
+##
+
+(global) {
+  errors
+  cache {
+    success 3600
+    denial 10
+  }
+}
+
+(loglevel-all) {
+  log
+}
+
+(loglevel-error) {
+  log {
+    class denial error
+  }
+}
+
+.:53 {
+  import global
+
+  any
+  log error
+  reload 5s
+
+  forward . 127.0.0.1:5301 {
+    policy sequential
+    except example.lab
+  }
+}
+
+# Upstream
+.:5301 {
+  forward . tls://1.1.1.1 {
+    tls_servername cloudflare-dns.com
+  }
+}
+
+example.lab {
+  hosts {
+
+    ### Network
+
+    10.0.0.1		router.example.lab
+    10.0.0.2		switch.example.lab
+
+    ### Servers
+
+    10.0.1.10	web.example.lab www.example.lab
+    10.0.1.11	db.example.lab # primary
+
+    ### Empty section
+
+    ### Conflictive hosts
+
+    # OFFLINE 10.0.9.9 old.example.lab
+
+    fallthrough
+  }
+
+  file /data/example.lab
+}

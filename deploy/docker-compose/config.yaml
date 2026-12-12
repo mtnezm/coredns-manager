@@ -1,0 +1,39 @@
+listen: "127.0.0.1:8090"
+dataDir: /var/lib/coredns-manager
+publicURL: https://coredns.example.lab
+pollInterval: 10s
+
+auth:
+  local: { enabled: true }
+  editModeTimeout: 15m
+  oidc:
+    enabled: false
+    name: SSO
+    issuer: https://sso.example.lab/application/o/coredns-manager/
+    clientID: coredns-manager
+    clientSecret: ${OIDC_CLIENT_SECRET}
+    adminGroups: [dns-admins]
+    editorGroups: [dns-editors]
+    viewerGroups: [dns-viewers]
+
+sources:
+  - id: local
+    name: This host
+    type: local
+    local:
+      dir: /etc/coredns
+      exclude: ["*.yaml", "*.yml"]
+
+instances:
+  - id: local
+    name: coredns
+    source: local
+    metrics: http://127.0.0.1:9153/metrics
+    health: http://127.0.0.1:8080/health
+    ready: http://127.0.0.1:8181/ready
+    dns: 127.0.0.1:53
+    probes: [example.lab]
+    logs:
+      type: docker
+      container: coredns
+      socket: http://127.0.0.1:2375

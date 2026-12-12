@@ -1,0 +1,9 @@
+.git
+web/node_modules
+web/.svelte-kit
+web/build
+coredns-manager
+dist
+*.db
+*.db-*
+config.local.yaml

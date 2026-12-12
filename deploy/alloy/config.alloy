@@ -1,0 +1,37 @@
+// CoreDNS container logs -> Loki. Labels: job="hosts/docker", host=$HOST, container=<name>.
+
+logging {
+	level  = "warn"
+	format = "logfmt"
+}
+
+discovery.docker "local" {
+	host = sys.env("DOCKER_HOST")
+	filter {
+		name   = "name"
+		values = [sys.env("CONTAINER")]
+	}
+}
+
+discovery.relabel "coredns" {
+	targets = discovery.docker.local.targets
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+}
+
+loki.source.docker "coredns" {
+	host          = sys.env("DOCKER_HOST")
+	targets       = discovery.relabel.coredns.output
+	labels        = {job = "hosts/docker", host = sys.env("HOST")}
+	relabel_rules = discovery.relabel.coredns.rules
+	forward_to    = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+	endpoint {
+		url = sys.env("LOKI_PUSH")
+	}
+}

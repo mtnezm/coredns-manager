@@ -1,0 +1,42 @@
+# coredns-manager next to a CoreDNS container on the same Docker host, managing its config directory.
+#
+#   cp .env.example .env && $EDITOR .env
+#   docker compose up -d       ->  http://127.0.0.1:8090
+#
+# Assumes CoreDNS runs as the container "coredns" with its config in /etc/coredns on the host (bind-mounted),
+# the reload plugin enabled, and prometheus/health/ready published on 127.0.0.1 (9153/8080/8181). Adjust config.yaml.
+services:
+  coredns-manager:
+    image: ghcr.io/mtnezm/coredns-manager:latest
+    container_name: coredns-manager
+    restart: unless-stopped
+    # host networking reaches CoreDNS endpoints bound to 127.0.0.1; the UI listens on 127.0.0.1:8090
+    # (publish it through your reverse proxy)
+    network_mode: host
+    # the CoreDNS config dir is usually root-owned. No capabilities, read-only root filesystem: the only writable
+    # paths are the config dir and the app's data volume. Alternatively chown the dir to 65532 and drop this line.
+    user: "0:0"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    env_file: .env
+    volumes:
+      - ./config.yaml:/etc/coredns-manager/config.yaml:ro
+      - /etc/coredns:/etc/coredns
+      - data:/var/lib/coredns-manager
+    depends_on: [docker-proxy]
+
+  # Read-only Docker API for the log viewer (GET /containers/* only): the app never holds the raw socket.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: coredns-manager-docker-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:2375:2375"
+
+volumes:
+  data:

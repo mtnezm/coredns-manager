@@ -1,0 +1,90 @@
+# coredns-manager reference configuration. ${VAR} placeholders are read from the environment.
+
+listen: ":8080"
+dataDir: /data                      # SQLite: users, sessions, audit log, history of local/ConfigMap sources
+publicURL: https://coredns.example.lab   # required for OIDC (redirect URI = <publicURL>/api/auth/oidc/callback)
+pollInterval: 10s                   # instance status (health, metrics); SOA probes run at most once a minute
+extraPlugins: []                    # plugin names of custom CoreDNS builds, accepted by validation
+
+auth:
+  local:
+    enabled: true                   # local accounts (argon2id); first admin from ADMIN_PASSWORD or a logged one
+  editModeTimeout: 15m              # Edit mode turns back to Read-only after this much inactivity
+  sessionTTL: 168h
+  # secureCookies: false            # only for plain-HTTP development
+  oidc:
+    enabled: false
+    name: Authentik                 # login button label
+    issuer: https://authentik.example.lab/application/o/coredns-manager/
+    clientID: coredns-manager
+    clientSecret: ${OIDC_CLIENT_SECRET}
+    # scopes: [openid, profile, email]
+    groupsClaim: groups
+    adminGroups: [dns-admins]       # highest matching role wins; no match = no access (unless defaultRole)
+    editorGroups: [dns-editors]
+    viewerGroups: [dns-viewers]
+    # defaultRole: viewer
+
+# Sources: where a configuration lives. The app edits sources; instances report what they run.
+sources:
+  - id: lan                         # git repo: commits land on the branch, the repo's CI deploys them
+    name: LAN resolvers
+    type: gitea
+    # readOnly: true                # view only, never write
+    gitea:
+      url: https://gitea.example.lab
+      repo: owner/coredns
+      branch: main
+      dir: ""                       # subdirectory holding the Corefile
+      token: ${GITEA_TOKEN}         # write:repository
+      workflow: coredns.yaml        # CI runs shown as deployments (empty: all workflows)
+      exclude: []                   # extra file globs hidden from the editor (README.md and dotfiles always are)
+    zoneOrigins: {}                 # file -> origin, for zone files without $ORIGIN (default: the file name)
+
+  - id: cluster                     # Kubernetes ConfigMap (keys = files)
+    name: Cluster DNS
+    type: kubernetes
+    kubernetes:
+      namespace: kube-system
+      configMap: coredns
+      # apiServer: http://127.0.0.1:8001   # `kubectl proxy` for development; empty = in-cluster
+
+  - id: local                       # a directory on this host (the CoreDNS config dir, bind-mounted)
+    name: This host
+    type: local
+    local:
+      dir: /data/coredns
+      exclude: ["*.yaml"]
+
+instances:
+  - id: dns1
+    name: dns1
+    source: lan
+    role: primary
+    metrics: http://10.0.0.53:9153/metrics
+    health: http://10.0.0.53:8080/health
+    ready: http://10.0.0.53:8181/ready
+    dns: 10.0.0.53:53               # for SOA probes
+    probes: [example.lab]           # zones whose served serial is compared with the source
+    logs:                           # docker | kubernetes | loki | none
+      type: loki
+      url: http://loki:3100
+      query: '{host="dns1", container="coredns"}'
+      # tenantID: ""
+
+  - id: kube-dns
+    name: kube-dns
+    source: cluster
+    kubernetes: { namespace: kube-system, selector: k8s-app=kube-dns }   # one member per pod
+    logs: { type: kubernetes }
+
+  - id: here
+    name: this host
+    source: local
+    metrics: http://127.0.0.1:9153/metrics
+    health: http://127.0.0.1:8080/health
+    dns: 127.0.0.1:53
+    logs:
+      type: docker
+      container: coredns
+      socket: /var/run/docker.sock  # or http://127.0.0.1:2375 (docker-socket-proxy, read-only)

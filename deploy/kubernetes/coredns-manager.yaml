@@ -1,0 +1,153 @@
+# coredns-manager in a cluster, managing the cluster DNS (kube-system/coredns ConfigMap) and, optionally, other
+# CoreDNS servers. Adjust namespace, host, storage class and the Secret.
+#
+#   kubectl create namespace coredns-manager
+#   kubectl -n coredns-manager create secret generic coredns-manager --from-literal=ADMIN_PASSWORD='...'
+#   kubectl apply -f coredns-manager.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns-manager-config
+  namespace: coredns-manager
+data:
+  config.yaml: |
+    listen: ":8080"
+    dataDir: /data
+    publicURL: https://coredns.example.lab
+    auth:
+      local: { enabled: true }
+      # oidc: { enabled: true, issuer: ..., clientID: ..., clientSecret: ${OIDC_CLIENT_SECRET}, adminGroups: [...] }
+    sources:
+      - id: cluster
+        name: Cluster DNS
+        type: kubernetes
+        kubernetes: { namespace: kube-system, configMap: coredns }
+    instances:
+      - id: kube-dns
+        name: kube-dns
+        source: cluster
+        kubernetes: { namespace: kube-system, selector: k8s-app=kube-dns }
+        logs: { type: kubernetes }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: coredns-manager
+  namespace: coredns-manager
+---
+# Least privilege in kube-system: the coredns ConfigMap only, CoreDNS pods and their logs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: coredns-manager
+  namespace: kube-system
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  resourceNames: [coredns]
+  verbs: [get, update]
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [list]
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: coredns-manager
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: coredns-manager
+subjects:
+- kind: ServiceAccount
+  name: coredns-manager
+  namespace: coredns-manager
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coredns-manager-data
+  namespace: coredns-manager
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+# SQLite on the PVC: one replica, Recreate.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coredns-manager
+  namespace: coredns-manager
+  labels: { app: coredns-manager }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: coredns-manager }
+  template:
+    metadata:
+      labels: { app: coredns-manager }
+    spec:
+      serviceAccountName: coredns-manager
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+      - name: coredns-manager
+        image: ghcr.io/mtnezm/coredns-manager:latest
+        args: ["-config", "/etc/coredns-manager/config.yaml"]
+        envFrom:
+          - secretRef: { name: coredns-manager }
+        ports:
+        - { containerPort: 8080, name: http }
+        readinessProbe: { httpGet: { path: /healthz, port: http } }
+        livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30 }
+        resources:
+          requests: { cpu: 10m, memory: 48Mi }
+          limits: { memory: 256Mi }
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+        volumeMounts:
+          - { name: config, mountPath: /etc/coredns-manager, readOnly: true }
+          - { name: data, mountPath: /data }
+      volumes:
+        - name: config
+          configMap: { name: coredns-manager-config }
+        - name: data
+          persistentVolumeClaim: { claimName: coredns-manager-data }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coredns-manager
+  namespace: coredns-manager
+spec:
+  ports:
+  - { port: 8080, targetPort: http, name: http }
+  selector: { app: coredns-manager }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: coredns-manager
+  namespace: coredns-manager
+spec:
+  rules:
+  - host: coredns.example.lab
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service: { name: coredns-manager, port: { number: 8080 } }

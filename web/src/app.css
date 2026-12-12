@@ -1,0 +1,75 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Inter var', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, 'SF Mono', Menlo, monospace;
+  --color-surface: oklch(0.19 0.006 285);
+  --color-surface-2: oklch(0.23 0.007 285);
+  --color-line: oklch(1 0 0 / 0.08);
+  --animate-fade-in: fade-in 0.15s ease-out;
+  --animate-slide-up: slide-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide-up {
+    from { opacity: 0; transform: translateY(8px) scale(0.99); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+html, body {
+  @apply bg-zinc-950 text-zinc-200 antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+body {
+  background-image:
+    radial-gradient(60rem 30rem at 10% -10%, oklch(0.45 0.12 165 / 0.10), transparent 60%),
+    radial-gradient(50rem 30rem at 100% 0%, oklch(0.5 0.12 240 / 0.08), transparent 60%);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+::selection { @apply bg-emerald-400/30; }
+
+@utility card {
+  @apply rounded-xl border border-white/[0.07] bg-zinc-900/60 shadow-sm shadow-black/20 backdrop-blur-sm;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition
+    disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60;
+}
+@utility btn-primary { @apply btn bg-emerald-500 text-zinc-950 hover:bg-emerald-400; }
+@utility btn-warn { @apply btn bg-amber-400 text-zinc-950 hover:bg-amber-300; }
+@utility btn-danger { @apply btn bg-rose-500/90 text-white hover:bg-rose-500; }
+@utility btn-ghost { @apply btn text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-100; }
+@utility btn-outline { @apply btn border border-white/10 text-zinc-200 hover:bg-white/[0.05]; }
+@utility input {
+  @apply w-full rounded-lg border border-white/10 bg-zinc-950/60 px-3 py-1.5 text-sm text-zinc-100 placeholder-zinc-500
+    outline-none transition focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/20 disabled:opacity-50;
+}
+@utility label { @apply mb-1 block text-xs font-medium text-zinc-400; }
+@utility kbd {
+  @apply rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400;
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset;
+}
+@utility tab {
+  @apply relative px-3 py-2 text-sm text-zinc-400 transition hover:text-zinc-100;
+}
+@utility tab-active {
+  @apply text-zinc-50 after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-emerald-400;
+}
+@utility mono { @apply font-mono text-[12.5px]; }
+
+/* scrollbars */
+* { scrollbar-width: thin; scrollbar-color: oklch(1 0 0 / 0.15) transparent; }
+
+/* CodeMirror */
+.cm-editor { height: 100%; font-size: 12.5px; }
+.cm-editor.cm-focused { outline: none; }
+.cm-scroller { font-family: var(--font-mono); line-height: 1.6; }
