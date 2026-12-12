@@ -219,7 +219,7 @@ func (m *Manager) Identify(r *http.Request) *Identity {
 		return nil
 	}
 	sid := hashToken(c.Value)
-	s, err := m.st.Session(r.Context(), sid)
+	s, err := m.st.Session(r.Context(), sid, m.cfg.SessionTTL)
 	if err != nil {
 		return nil
 	}

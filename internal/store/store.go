@@ -189,10 +189,12 @@ func (s *Store) CreateSession(ctx context.Context, id string, userID int64, ttl 
 	return err
 }
 
-func (s *Store) Session(ctx context.Context, id string) (*Session, error) {
+// Session returns a live session. maxAge (the current sessionTTL) also caps sessions created under a longer
+// TTL, so shortening the setting takes effect for existing sessions too.
+func (s *Store) Session(ctx context.Context, id string, maxAge time.Duration) (*Session, error) {
 	ss := &Session{ID: id}
-	var exp, edit int64
-	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at, edit_until FROM sessions WHERE id=?`, id).Scan(&ss.UserID, &exp, &edit)
+	var exp, edit, created int64
+	err := s.db.QueryRowContext(ctx, `SELECT user_id, expires_at, edit_until, created_at FROM sessions WHERE id=?`, id).Scan(&ss.UserID, &exp, &edit, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -200,6 +202,9 @@ func (s *Store) Session(ctx context.Context, id string) (*Session, error) {
 		return nil, err
 	}
 	ss.ExpiresAt, ss.EditUntil = time.Unix(exp, 0), time.Unix(edit, 0)
+	if capAt := time.Unix(created, 0).Add(maxAge); maxAge > 0 && capAt.Before(ss.ExpiresAt) {
+		ss.ExpiresAt = capAt
+	}
 	if time.Now().After(ss.ExpiresAt) {
 		_ = s.DeleteSession(ctx, id)
 		return nil, ErrNotFound
