@@ -15,6 +15,9 @@ import (
 	"github.com/mtnezm/coredns-manager/internal/store"
 )
 
+// ErrNoRole: the identity provider authenticated the user, but none of their groups maps to a role.
+var ErrNoRole = errors.New("your account is not in any group allowed to use this app")
+
 type oidcProvider struct {
 	cfg      config.OIDC
 	oauth    oauth2.Config
@@ -63,7 +66,7 @@ func (m *Manager) OIDCCallback(w http.ResponseWriter, r *http.Request) (*store.U
 	if err != nil {
 		return nil, errors.New("login session expired, try again")
 	}
-	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/api/auth/oidc", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/api/auth/oidc", MaxAge: -1, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode})
 	parts := strings.SplitN(c.Value, ".", 3)
 	if len(parts) != 3 || r.URL.Query().Get("state") != parts[0] {
 		return nil, errors.New("invalid state")
@@ -94,7 +97,7 @@ func (m *Manager) OIDCCallback(w http.ResponseWriter, r *http.Request) (*store.U
 	}
 	role := m.roleFor(claims)
 	if role == "" {
-		return nil, errors.New("your account is not in any group allowed to use this app")
+		return nil, ErrNoRole
 	}
 	str := func(k string) string { s, _ := claims[k].(string); return s }
 	username := str("preferred_username")

@@ -8,7 +8,12 @@
   let username = $state('');
   let password = $state('');
   let busy = $state(false);
-  let error = $state(route.query.get('error') || '');
+  // the server redirects with fixed codes; never display text taken from the URL
+  const errorCodes = {
+    sso_failed: 'Single sign-on failed. Try again, or ask an administrator to check the server log.',
+    sso_no_role: 'Your account is not in any group allowed to use this app.',
+  };
+  let error = $state(errorCodes[route.query.get('error')] || (route.query.get('error') ? errorCodes.sso_failed : ''));
 
   $effect(() => {
     api('/api/auth/providers').then((p) => (providers = p)).catch((e) => (error = e.message));

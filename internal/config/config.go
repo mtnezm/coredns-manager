@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"regexp"
 	"time"
@@ -22,6 +23,9 @@ type Config struct {
 	PollInterval time.Duration `yaml:"pollInterval"`
 	// ExtraPlugins: plugin names of custom CoreDNS builds, accepted by validation.
 	ExtraPlugins []string `yaml:"extraPlugins"`
+	// TrustedProxies: reverse proxies whose X-Forwarded-For is believed (CIDRs). The client address is the
+	// rightmost X-Forwarded-For entry not in this list. Default: loopback only; list your reverse proxy.
+	TrustedProxies []string `yaml:"trustedProxies"`
 }
 
 type Auth struct {
@@ -156,6 +160,9 @@ func (c *Config) defaults() {
 	if c.DataDir == "" {
 		c.DataDir = "/data"
 	}
+	if c.TrustedProxies == nil {
+		c.TrustedProxies = []string{"127.0.0.0/8", "::1/128"}
+	}
 	if c.PollInterval == 0 {
 		c.PollInterval = 10 * time.Second
 	}
@@ -233,6 +240,11 @@ func (c *Config) validate() error {
 		case "", "none", "docker", "kubernetes", "loki":
 		default:
 			return fmt.Errorf("instance %s: unknown logs type %q", in.ID, in.Logs.Type)
+		}
+	}
+	for _, cidr := range c.TrustedProxies {
+		if _, err := netip.ParsePrefix(cidr); err != nil {
+			return fmt.Errorf("trustedProxies: %w", err)
 		}
 	}
 	if !c.Auth.Local.Enabled && !c.Auth.OIDC.Enabled {

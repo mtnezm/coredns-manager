@@ -1,6 +1,7 @@
 listen: "127.0.0.1:8090"
 dataDir: /var/lib/coredns-manager
 publicURL: https://coredns.example.lab
+trustedProxies: ["127.0.0.1/32"]   # the reverse proxy in front of the UI
 pollInterval: 10s
 
 auth:

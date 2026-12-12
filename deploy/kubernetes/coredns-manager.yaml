@@ -14,6 +14,7 @@ data:
     listen: ":8080"
     dataDir: /data
     publicURL: https://coredns.example.lab
+    trustedProxies: ["10.244.0.0/16"]   # pod network (ingress controller); adjust to your cluster
     auth:
       local: { enabled: true }
       # oidc: { enabled: true, issuer: ..., clientID: ..., clientSecret: ${OIDC_CLIENT_SECRET}, adminGroups: [...] }

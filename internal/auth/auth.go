@@ -41,19 +41,35 @@ func AtLeast(role, min string) bool { return roleRank[role] >= roleRank[min] }
 
 // ---- passwords
 
+// argon2id with OWASP's recommended parameters (19 MiB, 2 passes, 1 lane). Hashes made with other
+// parameters keep working: they are read from the hash (within caps, so a tampered hash can't exhaust memory).
 const (
-	argonTime    = 3
-	argonMemory  = 64 * 1024
-	argonThreads = 2
+	argonTime    = 2
+	argonMemory  = 19 * 1024
+	argonThreads = 1
 	argonKeyLen  = 32
+
+	maxArgonMemory = 256 * 1024
+	maxArgonTime   = 10
+	maxArgonLanes  = 16
 )
+
+// hashSlots bounds concurrent password hashing: each one allocates argonMemory, and a burst of logins must not
+// exhaust the container's memory.
+var hashSlots = make(chan struct{}, 2)
+
+func argonKey(pw, salt []byte, t, m uint32, p uint8, n uint32) []byte {
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+	return argon2.IDKey(pw, salt, t, m, p, n)
+}
 
 func HashPassword(pw string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := argonKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads,
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(key)), nil
 }
@@ -68,12 +84,15 @@ func CheckPassword(hash, pw string) bool {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil {
 		return false
 	}
-	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
-	want, err2 := base64.RawStdEncoding.DecodeString(parts[5])
-	if err1 != nil || err2 != nil {
+	if m == 0 || m > maxArgonMemory || t == 0 || t > maxArgonTime || p == 0 || p > maxArgonLanes {
 		return false
 	}
-	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
+	want, err2 := base64.RawStdEncoding.DecodeString(parts[5])
+	if err1 != nil || err2 != nil || len(want) < 16 || len(want) > 64 {
+		return false
+	}
+	got := argonKey([]byte(pw), salt, t, m, p, uint32(len(want))) // #nosec G115 -- len(want) <= 64
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
@@ -112,15 +131,16 @@ func hashToken(t string) string {
 // ---- manager
 
 type Manager struct {
-	cfg    config.Auth
-	st     *store.Store
-	oidc   *oidcProvider
-	limit  *limiter
-	secure bool
+	cfg       config.Auth
+	st        *store.Store
+	oidc      *oidcProvider
+	limit     *limiter // per client IP
+	userLimit *limiter // per username: spreading attempts over many addresses doesn't help either
+	secure    bool
 }
 
 func New(ctx context.Context, cfg config.Auth, publicURL string, st *store.Store) (*Manager, error) {
-	m := &Manager{cfg: cfg, st: st, limit: newLimiter(), secure: true}
+	m := &Manager{cfg: cfg, st: st, limit: newLimiter(), userLimit: newLimiter(), secure: true}
 	if cfg.SecureCookies != nil {
 		m.secure = *cfg.SecureCookies
 	}
@@ -175,6 +195,8 @@ func FromContext(ctx context.Context) *Identity {
 	id, _ := ctx.Value(ctxKey{}).(*Identity)
 	return id
 }
+
+func (m *Manager) Secure() bool { return m.secure }
 
 func (m *Manager) setCookie(w http.ResponseWriter, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteLaxMode, MaxAge: maxAge})
@@ -274,7 +296,7 @@ func (m *Manager) LoginLocal(ctx context.Context, w http.ResponseWriter, ip, use
 	if !m.cfg.Local.Enabled {
 		return nil, errors.New("local accounts are disabled")
 	}
-	if !m.limit.allow(ip) {
+	if !m.limit.allow(ip) || !m.userLimit.allow(strings.ToLower(username)) {
 		return nil, errors.New("too many attempts, try again in a minute")
 	}
 	u, err := m.st.UserByName(ctx, username)
@@ -286,6 +308,11 @@ func (m *Manager) LoginLocal(ctx context.Context, w http.ResponseWriter, ip, use
 		return nil, ErrBadLogin
 	}
 	return u, m.startSession(ctx, w, u)
+}
+
+// RevokeOtherSessions signs a user out everywhere except the current session.
+func (m *Manager) RevokeOtherSessions(ctx context.Context, id *Identity) error {
+	return m.st.DeleteUserSessionsExcept(ctx, id.User.ID, id.SessionID)
 }
 
 func (m *Manager) Logout(ctx context.Context, w http.ResponseWriter, id *Identity) {

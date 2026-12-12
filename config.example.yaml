@@ -5,6 +5,11 @@ dataDir: /data                      # SQLite: users, sessions, audit log, histor
 publicURL: https://coredns.example.lab   # required for OIDC (redirect URI = <publicURL>/api/auth/oidc/callback)
 pollInterval: 10s                   # instance status (health, metrics); SOA probes run at most once a minute
 extraPlugins: []                    # plugin names of custom CoreDNS builds, accepted by validation
+# Reverse proxies whose X-Forwarded-For is trusted (CIDRs). The client address used for rate limiting and the
+# audit log is the rightmost X-Forwarded-For entry not in this list. Default: loopback only. Behind a reverse
+# proxy, list its address (in Kubernetes: the pod network of the ingress controller), otherwise every client
+# appears as the proxy and shares its login rate limit.
+# trustedProxies: ["10.0.0.5/32"]
 
 auth:
   local:

@@ -13,9 +13,18 @@ import (
 
 // ConfigHash reproduces the hash CoreDNS's reload plugin exports as coredns_reload_version_info: SHA512 of
 // the JSON encoding of the parsed server blocks (comments and whitespace don't count). Matching it against
-// an instance's metric proves which Corefile that instance is running.
+// an instance's metric proves which Corefile that instance is running. Configs with file imports or
+// environment placeholders return ErrUnhashable: they depend on the CoreDNS host, and resolving them here
+// would read this app's files and environment.
 func ConfigHash(src string) (string, error) {
-	sb, err := caddyfile.Parse("Corefile", bytes.NewReader([]byte(src)), nil)
+	n, err := neutralize(src)
+	if err != nil {
+		return "", err
+	}
+	if len(n.fileImports) > 0 || n.envRefs {
+		return "", ErrUnhashable
+	}
+	sb, err := caddyfile.Parse("Corefile", bytes.NewReader([]byte(n.src)), nil)
 	if err != nil {
 		return "", err
 	}
@@ -32,23 +41,27 @@ type Problem struct {
 	Msg      string `json:"msg"`
 }
 
-// Validate runs CoreDNS's own Corefile parser (braces, snippets, env placeholders) and the lossless parser,
-// then a few semantic checks. Imports of external files can't be resolved here and are tolerated.
+// Validate runs the lossless parser, then CoreDNS's own Corefile parser (braces, snippets, plugin names) on a
+// neutralized copy (no file imports, no environment expansion), then a few semantic checks.
 func Validate(src string) []Problem {
 	var out []Problem
-	if _, err := caddyfile.Parse("Corefile", bytes.NewReader([]byte(src)), nil); err != nil {
-		msg := err.Error()
-		if !strings.Contains(msg, "no such file") && !strings.Contains(msg, "Could not import") {
-			out = append(out, Problem{"error", msg})
-		}
-	} else if _, err := caddyfile.Parse("Corefile", bytes.NewReader([]byte(src)), Directives()); err != nil {
-		// syntax is fine but a plugin name is unknown: CoreDNS would refuse to load it
-		out = append(out, Problem{"error", err.Error() + " (not a plugin compiled into CoreDNS; add it to extraPlugins if your build has it)"})
-	}
-	f, err := Parse(src)
+	n, err := neutralize(src)
 	if err != nil {
-		return append(out, Problem{"error", err.Error()})
+		return []Problem{{"error", err.Error()}}
 	}
+	for _, fi := range n.fileImports {
+		out = append(out, Problem{"warning", fmt.Sprintf("import %s: file imports are not validated here (CoreDNS resolves them on its host)", fi)})
+	}
+	if n.envRefs {
+		out = append(out, Problem{"warning", "environment placeholders ({$VAR}) are not expanded during validation"})
+	}
+	if _, err := caddyfile.Parse("Corefile", bytes.NewReader([]byte(n.src)), nil); err != nil {
+		return append(out, Problem{"error", err.Error()})
+	} else if _, err := caddyfile.Parse("Corefile", bytes.NewReader([]byte(n.src)), Directives()); err != nil {
+		// syntax is fine but a plugin name is unknown: CoreDNS would refuse to load it
+		return append(out, Problem{"error", err.Error() + " (not a plugin compiled into CoreDNS; add it to extraPlugins if your build has it)"})
+	}
+	f, _ := Parse(src)
 	seen := map[string]int{}
 	for _, b := range f.ServerBlocks() {
 		for _, k := range b.Keys() {
@@ -62,11 +75,11 @@ func Validate(src string) []Problem {
 	for _, hb := range f.Hosts() {
 		dup := map[string]int{}
 		for _, e := range hb.Entries {
-			for _, n := range e.Names {
-				if prev, ok := dup[n]; ok && prev != e.Line {
-					out = append(out, Problem{"warning", fmt.Sprintf("%s: %s is defined on lines %d and %d", hb.Block, n, prev, e.Line)})
+			for _, nm := range e.Names {
+				if prev, ok := dup[nm]; ok && prev != e.Line {
+					out = append(out, Problem{"warning", fmt.Sprintf("%s: %s is defined on lines %d and %d", hb.Block, nm, prev, e.Line)})
 				}
-				dup[n] = e.Line
+				dup[nm] = e.Line
 			}
 		}
 	}

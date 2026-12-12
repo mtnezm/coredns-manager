@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,8 @@ type Server struct {
 	ttl    map[string]ttlEntry
 	// verification jobs for local/ConfigMap sources
 	jobs *jobs
+	// trusted reverse proxies (config trustedProxies)
+	proxies []netip.Prefix
 }
 
 type cachedSnap struct {
@@ -48,6 +51,11 @@ type cachedSnap struct {
 
 func New(cfg *config.Config, st *store.Store, am *auth.Manager, poller *instance.Poller, srcs []source.Source, ui fs.FS, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, st: st, auth: am, poller: poller, sources: map[string]source.Source{}, ui: ui, log: log, snaps: map[string]cachedSnap{}, ttl: map[string]ttlEntry{}, jobs: newJobs()}
+	for _, c := range cfg.TrustedProxies {
+		if pfx, err := netip.ParsePrefix(c); err == nil {
+			s.proxies = append(s.proxies, pfx)
+		}
+	}
 	for _, src := range srcs {
 		s.sources[src.Config().ID] = src
 		s.order = append(s.order, src.Config().ID)
@@ -72,7 +80,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/me/password", s.changePassword)
 	api.HandleFunc("GET /api/overview", s.overview)
 	api.HandleFunc("GET /api/sources/{id}", s.getSource)
-	api.HandleFunc("POST /api/sources/{id}/preview", s.preview)
+	api.HandleFunc("POST /api/sources/{id}/preview", auth.RequireRole(auth.RoleEditor, s.preview))
 	api.HandleFunc("POST /api/sources/{id}/apply", s.auth.RequireEdit(s.apply))
 	api.HandleFunc("GET /api/sources/{id}/history", s.history)
 	api.HandleFunc("GET /api/sources/{id}/history/{rev}", s.historyDiff)
@@ -89,16 +97,19 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("/api/", s.auth.Middleware(api))
 
 	mux.Handle("/", s.spa())
-	return securityHeaders(mux)
+	return securityHeaders(mux, s.auth.Secure())
 }
 
-func securityHeaders(h http.Handler) http.Handler {
+func securityHeaders(h http.Handler, hsts bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
+		if hsts {
+			hd.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("X-Frame-Options", "DENY")
 		hd.Set("Referrer-Policy", "same-origin")
-		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		h.ServeHTTP(w, r)
 	})
 }
@@ -148,13 +159,45 @@ func readJSON(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
-func clientIP(r *http.Request) string {
-	// behind a reverse proxy: the first X-Forwarded-For hop is set by the proxy
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
+// clientIP: the peer address, or, when the peer is a trusted proxy, the rightmost X-Forwarded-For entry that
+// is not a trusted proxy. The leftmost entries are whatever the client sent and are never believed.
+func (s *Server) clientIP(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		h = r.RemoteAddr
 	}
-	h, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !s.trusted(h) {
+		return h
+	}
+	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(hops[i])
+		if hop == "" {
+			continue
+		}
+		if _, err := netip.ParseAddr(hop); err != nil {
+			return h // malformed: don't guess
+		}
+		if !s.trusted(hop) {
+			return hop
+		}
+		h = hop
+	}
 	return h
+}
+
+func (s *Server) trusted(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range s.proxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) source(w http.ResponseWriter, r *http.Request) source.Source {
@@ -203,13 +246,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	u, err := s.auth.LoginLocal(r.Context(), w, clientIP(r), strings.TrimSpace(req.Username), req.Password)
+	ip := s.clientIP(r)
+	u, err := s.auth.LoginLocal(r.Context(), w, ip, strings.TrimSpace(req.Username), req.Password)
 	if err != nil {
-		s.st.Audit(r.Context(), req.Username, "login", "local", "denied", clientIP(r))
+		s.st.Audit(r.Context(), req.Username, "login", "local", "denied", ip)
 		writeErr(w, http.StatusUnauthorized, err)
 		return
 	}
-	s.st.Audit(r.Context(), u.Username, "login", "local", "ok", clientIP(r))
+	s.st.Audit(r.Context(), u.Username, "login", "local", "ok", ip)
 	writeJSON(w, map[string]any{"ok": true})
 }
 
@@ -218,7 +262,12 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.log.Warn("oidc login failed", "err", err)
 		s.st.Audit(r.Context(), "", "login", "sso", "denied", err.Error())
-		http.Redirect(w, r, "/login?error="+urlQueryEscape(err.Error()), http.StatusFound)
+		// fixed codes only: the login page must not display text taken from the URL
+		code := "sso_failed"
+		if errors.Is(err, auth.ErrNoRole) {
+			code = "sso_no_role"
+		}
+		http.Redirect(w, r, "/login?error="+code, http.StatusFound)
 		return
 	}
 	s.st.Audit(r.Context(), u.Username, "login", "sso", "ok", u.Role)
@@ -297,13 +346,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.st.Audit(r.Context(), u.Username, "password", u.Username, "ok", "")
+	_ = s.auth.RevokeOtherSessions(r.Context(), id)
+	s.st.Audit(r.Context(), u.Username, "password", u.Username, "ok", "other sessions signed out")
 	writeJSON(w, map[string]any{"ok": true})
-}
-
-func urlQueryEscape(s string) string {
-	r := strings.NewReplacer("%", "%25", "&", "%26", "#", "%23", "+", "%2B", " ", "+", "?", "%3F", "=", "%3D")
-	return r.Replace(s)
 }
 
 func atoi64(s string) int64 {
