@@ -236,10 +236,11 @@ type meResp struct {
 	EditUntil   *time.Time  `json:"editUntil,omitempty"`
 	EditTimeout int         `json:"editTimeoutSec"`
 	CanEdit     bool        `json:"canEdit"`
+	MinPassword int         `json:"minPasswordLength"`
 }
 
 func (s *Server) meFor(id *auth.Identity) meResp {
-	m := meResp{User: id.User, Editing: id.Editing(), EditTimeout: int(s.auth.EditTimeout().Seconds()), CanEdit: auth.AtLeast(id.User.Role, auth.RoleEditor)}
+	m := meResp{User: id.User, Editing: id.Editing(), EditTimeout: int(s.auth.EditTimeout().Seconds()), CanEdit: auth.AtLeast(id.User.Role, auth.RoleEditor), MinPassword: auth.MinPasswordLength()}
 	if m.Editing {
 		t := id.EditUntil
 		m.EditUntil = &t

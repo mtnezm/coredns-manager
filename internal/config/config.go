@@ -27,6 +27,8 @@ type Config struct {
 type Auth struct {
 	Local struct {
 		Enabled bool `yaml:"enabled"`
+		// MinPasswordLength for local accounts (default 12).
+		MinPasswordLength int `yaml:"minPasswordLength"`
 	} `yaml:"local"`
 	OIDC OIDC `yaml:"oidc"`
 	// EditModeTimeout: Edit mode drops back to Read-only after this much inactivity.
@@ -156,6 +158,9 @@ func (c *Config) defaults() {
 	}
 	if c.PollInterval == 0 {
 		c.PollInterval = 10 * time.Second
+	}
+	if c.Auth.Local.MinPasswordLength <= 0 {
+		c.Auth.Local.MinPasswordLength = 12
 	}
 	if c.Auth.EditModeTimeout == 0 {
 		c.Auth.EditModeTimeout = 15 * time.Minute

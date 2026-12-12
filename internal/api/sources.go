@@ -185,6 +185,9 @@ func syncFor(m instance.Member, sv *SourceView, probes []string) SyncInfo {
 	switch {
 	case m.ConfigHash != "" && m.ConfigHash == sv.Hash:
 		state, detail = "in-sync", "running the current Corefile (config hash matches)"
+		if m.ConfigHashFrom == "log" {
+			detail = "running the current Corefile (hash logged at startup matches; no reload since)"
+		}
 	case m.ConfigHash != "":
 		state, detail = "behind", "running a different Corefile"
 		if deploying {

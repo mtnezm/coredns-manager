@@ -6,6 +6,7 @@
   let again = $state('');
   let busy = $state(false);
   let u = $derived(session.me.user);
+  let minPw = $derived(session.me?.minPasswordLength || 12);
 
   async function change(e) {
     e.preventDefault();
@@ -38,8 +39,8 @@
     <form class="card space-y-3 p-5" onsubmit={change}>
       <h2 class="font-medium text-zinc-100">Change password</h2>
       <div><label class="label" for="c">Current password</label><input id="c" class="input" type="password" bind:value={cur} autocomplete="current-password" required /></div>
-      <div><label class="label" for="n">New password (12+ characters)</label><input id="n" class="input" type="password" bind:value={next} minlength="12" autocomplete="new-password" required /></div>
-      <div><label class="label" for="a">Repeat new password</label><input id="a" class="input" type="password" bind:value={again} minlength="12" autocomplete="new-password" required /></div>
+      <div><label class="label" for="n">New password ({minPw}+ characters)</label><input id="n" class="input" type="password" bind:value={next} minlength={minPw} autocomplete="new-password" required /></div>
+      <div><label class="label" for="a">Repeat new password</label><input id="a" class="input" type="password" bind:value={again} minlength={minPw} autocomplete="new-password" required /></div>
       <button class="btn-primary" disabled={busy}>Change password</button>
     </form>
   {/if}

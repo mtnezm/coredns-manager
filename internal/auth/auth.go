@@ -80,9 +80,20 @@ func CheckPassword(hash, pw string) bool {
 // dummyHash makes unknown-user logins cost the same as wrong-password ones.
 var dummyHash, _ = HashPassword("not-a-real-password")
 
+var minPasswordLength = 12
+
+// SetMinPasswordLength sets the minimum length of local passwords (auth.local.minPasswordLength).
+func SetMinPasswordLength(n int) {
+	if n > 0 {
+		minPasswordLength = n
+	}
+}
+
+func MinPasswordLength() int { return minPasswordLength }
+
 func ValidatePassword(pw string) error {
-	if len(pw) < 12 {
-		return errors.New("password must be at least 12 characters")
+	if len([]rune(pw)) < minPasswordLength {
+		return fmt.Errorf("password must be at least %d characters", minPasswordLength)
 	}
 	return nil
 }
@@ -285,13 +296,14 @@ func (m *Manager) Logout(ctx context.Context, w http.ResponseWriter, id *Identit
 }
 
 type Providers struct {
-	Local    bool   `json:"local"`
-	OIDC     bool   `json:"oidc"`
-	OIDCName string `json:"oidcName"`
+	Local             bool   `json:"local"`
+	OIDC              bool   `json:"oidc"`
+	OIDCName          string `json:"oidcName"`
+	MinPasswordLength int    `json:"minPasswordLength"`
 }
 
 func (m *Manager) Providers() Providers {
-	return Providers{Local: m.cfg.Local.Enabled, OIDC: m.oidc != nil, OIDCName: m.cfg.OIDC.Name}
+	return Providers{Local: m.cfg.Local.Enabled, OIDC: m.oidc != nil, OIDCName: m.cfg.OIDC.Name, MinPasswordLength: minPasswordLength}
 }
 
 // ---- rate limiter: 10 attempts per IP per minute

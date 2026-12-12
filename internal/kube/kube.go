@@ -195,6 +195,25 @@ func (c *Client) ListPods(ctx context.Context, ns, selector string) ([]Pod, erro
 	return out.Items, err
 }
 
+// PodLogsHead returns the first limitBytes of a pod's current log (the startup lines).
+func (c *Client) PodLogsHead(ctx context.Context, ns, pod string, limitBytes int) (io.ReadCloser, error) {
+	req, err := c.req(ctx, "GET", fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/log?limitBytes=%d", ns, pod, limitBytes), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "*/*")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return nil, &APIError{resp.StatusCode, strings.TrimSpace(string(b))}
+	}
+	return resp.Body, nil
+}
+
 // PodLogs streams a pod's logs (follow) with timestamps. Close the body to stop.
 func (c *Client) PodLogs(ctx context.Context, ns, pod string, tail int, follow bool) (io.ReadCloser, error) {
 	q := url.Values{"timestamps": {"true"}, "tailLines": {fmt.Sprint(tail)}}

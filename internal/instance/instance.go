@@ -17,6 +17,7 @@ import (
 
 	"github.com/mtnezm/coredns-manager/internal/config"
 	"github.com/mtnezm/coredns-manager/internal/kube"
+	"github.com/mtnezm/coredns-manager/internal/logs"
 )
 
 type Member struct {
@@ -28,19 +29,22 @@ type Member struct {
 	Error   string     `json:"error,omitempty"`
 	Version string     `json:"version,omitempty"`
 	Started *time.Time `json:"started,omitempty"`
-	// ConfigHash: from coredns_reload_version_info; empty until the first reload since start.
-	ConfigHash   string             `json:"configHash,omitempty"`
-	ReloadFailed float64            `json:"reloadFailed"`
-	Panics       float64            `json:"panics"`
-	QPS          float64            `json:"qps"`
-	CacheHitRate *float64           `json:"cacheHitRate,omitempty"`
-	AvgLatencyMs *float64           `json:"avgLatencyMs,omitempty"`
-	Rcodes       map[string]float64 `json:"rcodes"`    // per second
-	Types        map[string]float64 `json:"types"`     // per second
-	Upstreams    []Upstream         `json:"upstreams"` // per second
-	Serials      map[string]uint32  `json:"serials,omitempty"`
-	SerialErrors map[string]string  `json:"serialErrors,omitempty"`
-	History      []Point            `json:"history"`
+	// ConfigHash: from coredns_reload_version_info, which only exists after the first reload since start;
+	// before that, from the "Running configuration SHA512" line CoreDNS logs at startup. ConfigHashFrom says
+	// which ("metric" or "log").
+	ConfigHash     string             `json:"configHash,omitempty"`
+	ConfigHashFrom string             `json:"configHashFrom,omitempty"`
+	ReloadFailed   float64            `json:"reloadFailed"`
+	Panics         float64            `json:"panics"`
+	QPS            float64            `json:"qps"`
+	CacheHitRate   *float64           `json:"cacheHitRate,omitempty"`
+	AvgLatencyMs   *float64           `json:"avgLatencyMs,omitempty"`
+	Rcodes         map[string]float64 `json:"rcodes"`    // per second
+	Types          map[string]float64 `json:"types"`     // per second
+	Upstreams      []Upstream         `json:"upstreams"` // per second
+	Serials        map[string]uint32  `json:"serials,omitempty"`
+	SerialErrors   map[string]string  `json:"serialErrors,omitempty"`
+	History        []Point            `json:"history"`
 }
 
 type Upstream struct {
@@ -89,6 +93,14 @@ type Poller struct {
 	// while a change is being verified (Refresh).
 	probed  map[string]time.Time
 	serials map[string]map[string]uint32
+	// startup config hash from logs, per member and process start
+	logHash map[string]logHash
+}
+
+type logHash struct {
+	started int64
+	hash    string
+	tried   time.Time
 }
 
 const historyLen = 90
@@ -98,7 +110,7 @@ func NewPoller(cfg []config.Instance, every time.Duration) *Poller {
 		cfg: cfg, every: every,
 		http:   &http.Client{Timeout: 4 * time.Second},
 		status: map[string]*Status{}, prev: map[string]prev{}, hist: map[string][]Point{},
-		probed: map[string]time.Time{}, serials: map[string]map[string]uint32{},
+		probed: map[string]time.Time{}, serials: map[string]map[string]uint32{}, logHash: map[string]logHash{},
 	}
 }
 
@@ -227,6 +239,7 @@ func (p *Poller) poll(ctx context.Context, in config.Instance) {
 		go func(i int, t target) {
 			defer wg.Done()
 			members[i] = p.pollMember(ctx, in.ID+"/"+t.name, t, in.Probes)
+			p.fillLogHash(ctx, in, in.ID+"/"+t.name, &members[i])
 		}(i, t)
 	}
 	wg.Wait()
@@ -277,6 +290,9 @@ func (p *Poller) pollMember(ctx context.Context, key string, t target, probes []
 				m.Up = true
 			}
 			m.Version, m.ConfigHash, m.ReloadFailed, m.Panics = sc.version, sc.configHash, sc.reloadFailed, sc.panics
+			if m.ConfigHash != "" {
+				m.ConfigHashFrom = "metric"
+			}
 			if sc.startTime > 0 {
 				st := time.Unix(int64(sc.startTime), 0)
 				m.Started = &st
@@ -355,6 +371,30 @@ func (p *Poller) rates(key string, m *Member, c counters) {
 	}
 	p.hist[key] = h
 	m.History = append([]Point{}, h...)
+}
+
+// fillLogHash sets the config hash from the startup log line when the metric is not there yet.
+func (p *Poller) fillLogHash(ctx context.Context, in config.Instance, key string, m *Member) {
+	if m.ConfigHash != "" || !m.Up || m.Started == nil || in.Logs.Type == "" || in.Logs.Type == "none" {
+		return
+	}
+	started := m.Started.Unix()
+	p.mu.Lock()
+	c, ok := p.logHash[key]
+	p.mu.Unlock()
+	if ok && c.started == started && (c.hash != "" || time.Since(c.tried) < 5*time.Minute) {
+		if c.hash != "" {
+			m.ConfigHash, m.ConfigHashFrom = c.hash, "log"
+		}
+		return
+	}
+	h, err := logs.StartupHash(ctx, in, m.Name, *m.Started)
+	p.mu.Lock()
+	p.logHash[key] = logHash{started: started, hash: h, tried: time.Now()}
+	p.mu.Unlock()
+	if err == nil && h != "" {
+		m.ConfigHash, m.ConfigHashFrom = h, "log"
+	}
 }
 
 func soaSerial(ctx context.Context, server, zone string) (uint32, error) {

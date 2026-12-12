@@ -55,6 +55,7 @@ func run(cfgPath, resetUser string, log *slog.Logger) error {
 		return fmt.Errorf("config: %w", err)
 	}
 	corefile.SetExtraDirectives(cfg.ExtraPlugins)
+	auth.SetMinPasswordLength(cfg.Auth.Local.MinPasswordLength)
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ extraPlugins: []                    # plugin names of custom CoreDNS builds, acc
 auth:
   local:
     enabled: true                   # local accounts (argon2id); first admin from ADMIN_PASSWORD or a logged one
+    minPasswordLength: 12
   editModeTimeout: 15m              # Edit mode turns back to Read-only after this much inactivity
   sessionTTL: 168h
   # secureCookies: false            # only for plain-HTTP development

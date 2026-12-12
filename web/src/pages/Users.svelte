@@ -52,6 +52,7 @@
       toast(e.message, 'error');
     }
   }
+  let minPw = $derived(session.me?.minPasswordLength || 12);
   const roleHint = { viewer: 'Read everything, stream logs', editor: 'Can switch to Edit mode and change configs', admin: 'Editor + manage users' };
 </script>
 
@@ -110,7 +111,7 @@
         {#each Object.entries(roleHint) as [r, h]}<option value={r}>{r}: {h}</option>{/each}
       </select>
     </div>
-    <div><label class="label" for="nu-p">Password <span class="text-zinc-600">(12+ characters)</span></label><input id="nu-p" class="input" type="password" bind:value={form.password} minlength="12" required autocomplete="new-password" /></div>
+    <div><label class="label" for="nu-p">Password <span class="text-zinc-600">({minPw}+ characters)</span></label><input id="nu-p" class="input" type="password" bind:value={form.password} minlength={minPw} required autocomplete="new-password" /></div>
   </form>
   {#snippet footer()}
     <button class="btn-ghost" onclick={() => (adding = false)}>Cancel</button>
@@ -119,10 +120,10 @@
 </Modal>
 
 <Modal open={!!resetFor} onclose={() => (resetFor = null)} title="Reset password · {resetFor?.username}" size="max-w-md">
-  <label class="label" for="rp">New password (12+ characters). Their sessions are revoked.</label>
-  <input id="rp" class="input" type="password" bind:value={resetPw} minlength="12" autocomplete="new-password" />
+  <label class="label" for="rp">New password ({minPw}+ characters). Their sessions are revoked.</label>
+  <input id="rp" class="input" type="password" bind:value={resetPw} minlength={minPw} autocomplete="new-password" />
   {#snippet footer()}
     <button class="btn-ghost" onclick={() => (resetFor = null)}>Cancel</button>
-    <button class="btn-primary" disabled={resetPw.length < 12} onclick={() => (patch(resetFor, { password: resetPw }, 'Password reset'), (resetFor = null))}>Reset</button>
+    <button class="btn-primary" disabled={resetPw.length < minPw} onclick={() => (patch(resetFor, { password: resetPw }, 'Password reset'), (resetFor = null))}>Reset</button>
   {/snippet}
 </Modal>
