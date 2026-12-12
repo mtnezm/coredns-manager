@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # UI (Svelte) -> embedded into a static Go binary -> distroless.
 
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:25-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-fund --no-audit
